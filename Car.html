@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Тапалка</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1a1a2e; overflow: hidden;
+               touch-action: manipulation; user-select: none; font-family: sans-serif; }
+  #screen { display: flex; flex-direction: column; height: 100%; align-items: center; }
+  #coins { color: #ffd54f; font-size: 34px; font-weight: bold; margin-top: 14px; }
+  #perTap { color: #9fa8da; font-size: 15px; }
+  #tapArea { flex: 1; display: flex; align-items: center; justify-content: center; width: 100%; }
+  #ball { width: 42vw; height: 42vw; max-width: 240px; max-height: 240px; border-radius: 50%;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 60px; transition: transform 0.08s; }
+  #ball:active { transform: scale(0.92); }
+  #tabs { display: flex; width: 100%; }
+  .tab { flex: 1; padding: 12px 0; text-align: center; color: #aaa; background: #16213e; }
+  .tab.active { color: #fff; background: #0f3460; font-weight: bold; }
+  .panel { width: 100%; max-height: 42vh; overflow-y: auto; padding: 8px 12px 20px; box-sizing: border-box; }
+  .item { display: flex; justify-content: space-between; align-items: center;
+          background: #16213e; margin: 8px 0; padding: 12px 14px; border-radius: 12px; }
+  .item .name { color: #fff; font-size: 16px; }
+  .item .desc { color: #888; font-size: 13px; }
+  .buy { background: #e94560; color: #fff; border: none; border-radius: 20px;
+         padding: 10px 16px; font-size: 15px; font-weight: bold; }
+  .buy:disabled { background: #444; color: #777; }
+  .buy.owned { background: #2e7d32; }
+  .float { position: absolute; color: #ffd54f; font-weight: bold; pointer-events: none;
+           animation: fly 0.8s ease-out forwards; font-size: 22px; }
+  @keyframes fly { to { transform: translateY(-80px); opacity: 0; } }
+  #boost { color: #76ff03; font-size: 14px; height: 20px; }
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="coins">0</div>
+  <div id="perTap">+1 за тап</div>
+  <div id="boost"></div>
+  <div id="tapArea"><div id="ball">🐹</div></div>
+  <div id="tabs">
+    <div class="tab active" data-p="up">Ускорение</div>
+    <div class="tab" data-p="skin">Скины</div>
+  </div>
+  <div class="panel" id="up"></div>
+  <div class="panel" id="skin" style="display:none"></div>
+</div>
+<script>
+// ---------- Состояние ----------
+let S = {
+  coins: 0, power: 1, auto: 0,       // auto = монеты в секунду
+  speedLvl: 0, boostEnd: 0,          // ускорение x2
+  skinsOwned: ['hamster'], skin: 'hamster',
+  best: 0
+};
+try { S = Object.assign(S, JSON.parse(localStorage.getItem('tapSave') || '{}')); } catch (e) {}
+const save = () => localStorage.setItem('tapSave', JSON.stringify(S));
+
+const SKINS = {
+  hamster:  { emoji: '🐹', name: 'Хомяк',      price: 0,     x: 1 },
+  cat:      { emoji: '🐱', name: 'Котик',      price: 200,   x: 1.25 },
+  fox:      { emoji: '🦊', name: 'Лисичка',    price: 1000,  x: 1.5 },
+  robot:    { emoji: '🤖', name: 'Робот',      price: 5000,  x: 2 },
+  dragon:   { emoji: '🐉', name: 'Дракон',     price: 20000, x: 3 },
+  rocket:   { emoji: '🚀', name: 'Ракета',     price: 100000,x: 5 }
+};
+const COLORS = { hamster:'#8d6e63', cat:'#ffb74d', fox:'#ff7043', robot:'#78909c', dragon:'#4fc3f7', rocket:'#ef5350' };
+
+// Ускорения: рост силы тапа, автодобыча и бустер
+const UPGRADES = [
+  { id:'power', name:'Сила тапа',    desc:l=>`+1 к тапу (сейчас ${S.power})`,     cost:l=>Math.floor(25 * Math.pow(1.6, l)),   buy:()=>S.power++ },
+  { id:'auto',  name:'Автодобыча',   desc:l=>`+1 монета/сек (сейчас ${S.auto})`,  cost:l=>Math.floor(100 * Math.pow(1.7, l)),  buy:()=>S.auto++ },
+  { id:'speed', name:'Ускорение',    desc:l=>'Ускорение добычи монет',            cost:l=>Math.floor(150 * Math.pow(2, l)),    buy:()=>S.speedLvl++ },
+];
+
+const $ = id => document.getElementById(id);
+const skinX = () => SKINS[S.skin].x;
+// Общий множитель добычи: скин + пассивное ускорение + активный буст x2
+const mult = () => skinX() * (1 + S.speedLvl * 0.25) * (Date.now() < S.boostEnd ? 2 : 1);
+const tapPower = () => S.power * mult();
+
+// ---------- Отрисовка ----------
+function render() {
+  $('coins').textContent = Math.floor(S.coins).toLocaleString('ru-RU');
+  $('perTap').textContent = `+${Math.floor(tapPower())} за тап • ${Math.floor(S.auto * mult())}/сек`;
+  $('ball').textContent = SKINS[S.skin].emoji;
+  $('ball').style.background = COLORS[S.skin];
+  $('boost').textContent = Date.now() < S.boostEnd
+    ? `⚡ Бустер x2 ещё ${Math.ceil((S.boostEnd - Date.now()) / 1000)} сек` : '';
+
+  const upPanel = $('up');
+  upPanel.innerHTML = '';
+  UPGRADES.forEach(u => {
+    const lvl = u.id === 'power' ? S.power - 1 : u.id === 'auto' ? S.auto : S.speedLvl;
+    const cost = u.cost(lvl);
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<div><div class="name">${u.name} <span class="desc">${u.desc(lvl)}</span></div></div>`;
+    const btn = document.createElement('button');
+    btn.className = 'buy';
+    btn.textContent = cost.toLocaleString('ru-RU');
+    btn.disabled = S.coins < cost;
+    btn.onclick = () => { if (S.coins >= cost) { S.coins -= cost; u.buy(); save(); render(); } };
+    row.appendChild(btn);
+    upPanel.appendChild(row);
+  });
+
+  // Бустер покупается один раз за сессию показа кнопки — как обычный апгрейд
+  const boostRow = document.createElement('div');
+  boostRow.className = 'item';
+  const bCost = 500;
+  const bBtn = document.createElement('button');
+  bBtn.className = 'buy';
+  bBtn.textContent = bCost;
+  bBtn.disabled = S.coins < bCost || Date.now() < S.boostEnd;
+  bBtn.onclick = () => { if (S.coins >= bCost) { S.coins -= bCost; S.boostEnd = Date.now() + 30000; save(); render(); } };
+  boostRow.innerHTML = '<div><div class="name">⚡ Бустер x2</span> <span class="desc">удвоение добычи на 30 сек</span></div></div>';
+  boostRow.appendChild(bBtn);
+  upPanel.appendChild(boostRow);
+
+  const skPanel = $('skin');
+  skPanel.innerHTML = '';
+  for (const [key, s] of Object.entries(SKINS)) {
+    const owned = S.skinsOwned.includes(key);
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<div><div class="name">${s.emoji} ${s.name} <span class="desc">множитель x${s.x}</span></div></div>`;
+    const btn = document.createElement('button');
+    btn.className = 'buy' + (owned ? (S.skin === key ? ' owned' : '') : '');
+    btn.textContent = !owned ? s.price.toLocaleString('ru-RU') : (S.skin === key ? 'Выбран' : 'Выбрать');
+    btn.disabled = (!owned && S.coins < s.price) || (owned && S.skin === key);
+    btn.onclick = () => {
+      if (owned) { S.skin = key; }
+      else if (S.coins >= s.price) { S.coins -= s.price; S.skinsOwned.push(key); S.skin = key; }
+      save(); render();
+    };
+    row.appendChild(btn);
+    skPanel.appendChild(row);
+  }
+}
+
+// ---------- Тап ----------
+$('ball').addEventListener('pointerdown', e => {
+  const gain = tapPower();
+  S.coins += gain;
+  S.best += gain;
+  const f = document.createElement('div');
+  f.className = 'float';
+  f.textContent = '+' + Math.floor(gain);
+  f.style.left = (e.clientX - 10) + 'px';
+  f.style.top = (e.clientY - 30) + 'px';
+  document.body.appendChild(f);
+  setTimeout(() => f.remove(), 800);
+  render();
+});
+
+// ---------- Вкладки ----------
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  $('up').style.display = t.dataset.p === 'up' ? '' : 'none';
+  $('skin').style.display = t.dataset.p === 'skin' ? '' : 'none';
+});
+
+// ---------- Автодобыча и рост цен ----------
+setInterval(() => {
+  if (S.auto > 0) S.coins += S.auto * mult();
+  if (Date.now() < S.boostEnd) { render(); }
+  save();
+}, 1000);
+
+render();
+</script>
+</body>
+</html>
